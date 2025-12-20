@@ -94,6 +94,63 @@ func TestRepositoryList_ComputesTotalPages(t *testing.T) {
 	}
 }
 
+func TestRepositoryList_AllPagesWhenNoPagination(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/collections/test/records" {
+			t.Fatalf("unexpected path: %s", r.URL.Path)
+		}
+		q := r.URL.Query()
+		if q.Get("filter") != "type='event'" {
+			t.Fatalf("unexpected filter: %s", q.Get("filter"))
+		}
+		if q.Get("perPage") != "" {
+			t.Fatalf("unexpected perPage: %s", q.Get("perPage"))
+		}
+		switch q.Get("page") {
+		case "1":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{
+				"items":[{"id":"1","name":"a"},{"id":"2","name":"b"}],
+				"page":1,
+				"perPage":2,
+				"totalItems":3,
+				"totalPages":2
+			}`))
+		case "2":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{
+				"items":[{"id":"3","name":"c"}],
+				"page":2,
+				"perPage":2,
+				"totalItems":3,
+				"totalPages":2
+			}`))
+		default:
+			t.Fatalf("unexpected page: %s", q.Get("page"))
+		}
+	}))
+	defer server.Close()
+
+	client := newTestClient(t, server)
+	repo := NewRepository[testRecord](client, "test")
+
+	res, err := repo.List(context.Background(), ListOptions{Filter: Eq("type", "event")})
+	if err != nil {
+		t.Fatalf("List returned error: %v", err)
+	}
+	if len(res.Items) != 3 || res.Items[0].ID != "1" || res.Items[2].ID != "3" {
+		t.Fatalf("unexpected items: %+v", res.Items)
+	}
+	if res.TotalItems != 3 {
+		t.Fatalf("unexpected total items: %d", res.TotalItems)
+	}
+	if res.Page != 1 {
+		t.Fatalf("unexpected page: %d", res.Page)
+	}
+}
+
 func TestRepositoryList_PropagatesNotFound(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)

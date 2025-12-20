@@ -80,6 +80,10 @@ func (r *Repository[T]) List(ctx context.Context, opts ListOptions) (*ListResult
 		return nil, errors.New("collection is required")
 	}
 
+	if opts.Page <= 0 && opts.PerPage <= 0 {
+		return r.listAll(ctx, opts)
+	}
+
 	params := url.Values{}
 	if opts.Page > 0 {
 		params.Set("page", strconv.Itoa(opts.Page))
@@ -131,6 +135,87 @@ func (r *Repository[T]) List(ctx context.Context, opts ListOptions) (*ListResult
 		PerPage:    payload.PerPage,
 		TotalItems: payload.TotalItems,
 		TotalPages: totalPages,
+	}, nil
+}
+
+func (r *Repository[T]) listAll(ctx context.Context, opts ListOptions) (*ListResult[T], error) {
+	page := 1
+	items := make([]T, 0)
+	totalItems := 0
+
+	for {
+		params := url.Values{}
+		params.Set("page", strconv.Itoa(page))
+		if opts.Filter != "" {
+			params.Set("filter", opts.Filter)
+		}
+		if opts.Sort != "" {
+			params.Set("sort", opts.Sort)
+		}
+		if len(opts.Fields) > 0 {
+			params.Set("fields", strings.Join(opts.Fields, ","))
+		}
+
+		path := fmt.Sprintf("/api/collections/%s/records", url.PathEscape(r.collection))
+		if encoded := params.Encode(); encoded != "" {
+			path += "?" + encoded
+		}
+
+		resp, err := r.client.Do(ctx, http.MethodGet, path, nil)
+		if err != nil {
+			return nil, err
+		}
+
+		var payload struct {
+			Items      []T `json:"items"`
+			Page       int `json:"page"`
+			PerPage    int `json:"perPage"`
+			TotalItems int `json:"totalItems"`
+			TotalPages int `json:"totalPages"`
+		}
+
+		if err := decodeJSONResponse(resp, &payload); err != nil {
+			_ = resp.Body.Close()
+			return nil, err
+		}
+		_ = resp.Body.Close()
+
+		items = append(items, payload.Items...)
+		if payload.TotalItems > totalItems {
+			totalItems = payload.TotalItems
+		}
+
+		totalPages := payload.TotalPages
+		if totalPages == 0 && payload.PerPage > 0 {
+			totalPages = (payload.TotalItems + payload.PerPage - 1) / payload.PerPage
+		}
+
+		if totalPages > 0 {
+			if payload.Page >= totalPages {
+				break
+			}
+		} else {
+			if payload.PerPage > 0 && len(payload.Items) < payload.PerPage {
+				break
+			}
+			if len(payload.Items) == 0 {
+				break
+			}
+		}
+
+		page++
+	}
+
+	if totalItems < len(items) {
+		totalItems = len(items)
+	}
+
+	return &ListResult[T]{
+		Items:      items,
+		Page:       1,
+		PerPage:    totalItems,
+		TotalItems: totalItems,
+		TotalPages: 1,
 	}, nil
 }
 

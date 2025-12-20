@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"testing"
-	"time"
 
 	pbclient "github.com/eqr/pbclient"
 	"github.com/pocketbase/pocketbase/apis"
@@ -123,9 +122,18 @@ func TestRunnerIntegration_DownRemovesLatest(t *testing.T) {
 
 	downCalls := make([]string, 0)
 	migrations := []Migration{
-		stubMigration{name: "202401_a", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202401_a"); return nil }},
-		stubMigration{name: "202402_b", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202402_b"); return nil }},
-		stubMigration{name: "202403_c", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202403_c"); return nil }},
+		stubMigration{name: "202401_a", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202401_a")
+			return nil
+		}},
+		stubMigration{name: "202402_b", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202402_b")
+			return nil
+		}},
+		stubMigration{name: "202403_c", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202403_c")
+			return nil
+		}},
 	}
 
 	if err := runner.RegisterAll(migrations...); err != nil {

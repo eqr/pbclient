@@ -18,7 +18,7 @@ func (m *ConsumerOffsetsMigration) Name() string {
 	return "20241209_create_consumer_offsets"
 }
 
-func (m *ConsumerOffsetsMigration) Up(client pbclient.AuthenticatedClient) error {
+func (m *ConsumerOffsetsMigration) Up(ctx context.Context, client pbclient.AuthenticatedClient) error {
 	collection := map[string]any{
 		"name": "consumer_offsets",
 		"type": "base",
@@ -59,7 +59,7 @@ func (m *ConsumerOffsetsMigration) Up(client pbclient.AuthenticatedClient) error
 		return fmt.Errorf("marshal collection schema: %w", err)
 	}
 
-	resp, err := client.Do(context.Background(), http.MethodPost, "/api/collections", bytes.NewReader(body))
+	resp, err := client.Do(ctx, http.MethodPost, "/api/collections", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create consumer_offsets collection: %w", err)
 	}
@@ -73,8 +73,8 @@ func (m *ConsumerOffsetsMigration) Up(client pbclient.AuthenticatedClient) error
 	return nil
 }
 
-func (m *ConsumerOffsetsMigration) Down(client pbclient.AuthenticatedClient) error {
-	resp, err := client.Do(context.Background(), http.MethodGet, "/api/collections", nil)
+func (m *ConsumerOffsetsMigration) Down(ctx context.Context, client pbclient.AuthenticatedClient) error {
+	resp, err := client.Do(ctx, http.MethodGet, "/api/collections", nil)
 	if err != nil {
 		return fmt.Errorf("list collections: %w", err)
 	}
@@ -108,7 +108,7 @@ func (m *ConsumerOffsetsMigration) Down(client pbclient.AuthenticatedClient) err
 	}
 
 	path := fmt.Sprintf("/api/collections/%s", collectionID)
-	resp, err = client.Do(context.Background(), http.MethodDelete, path, nil)
+	resp, err = client.Do(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return fmt.Errorf("delete consumer_offsets collection: %w", err)
 	}

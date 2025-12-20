@@ -143,7 +143,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			continue
 		}
 
-		if err := m.Up(r.client); err != nil {
+		if err := m.Up(ctx, r.client); err != nil {
 			return fmt.Errorf("%v: %s: %w", ErrMigrationFailed, name, err)
 		}
 		if err := r.recordMigration(ctx, name); err != nil {
@@ -230,7 +230,7 @@ func (r *Runner) Down(ctx context.Context, n int) error {
 			return fmt.Errorf("%w: %s", ErrMigrationNotFound, rec.Name)
 		}
 
-		if err := mig.Down(r.client); err != nil {
+		if err := mig.Down(ctx, r.client); err != nil {
 			return fmt.Errorf("%v: %s: %w", ErrMigrationFailed, rec.Name, err)
 		}
 

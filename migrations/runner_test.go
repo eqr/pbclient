@@ -28,9 +28,18 @@ func TestRunExecutesInNameOrder(t *testing.T) {
 
 	calls := make([]string, 0)
 	migrations := []Migration{
-		stubMigration{name: "202503_add_c", up: func(pbclient.AuthenticatedClient) error { calls = append(calls, "202503_add_c"); return nil }},
-		stubMigration{name: "202401_add_a", up: func(pbclient.AuthenticatedClient) error { calls = append(calls, "202401_add_a"); return nil }},
-		stubMigration{name: "202502_add_b", up: func(pbclient.AuthenticatedClient) error { calls = append(calls, "202502_add_b"); return nil }},
+		stubMigration{name: "202503_add_c", up: func(context.Context, pbclient.AuthenticatedClient) error {
+			calls = append(calls, "202503_add_c")
+			return nil
+		}},
+		stubMigration{name: "202401_add_a", up: func(context.Context, pbclient.AuthenticatedClient) error {
+			calls = append(calls, "202401_add_a")
+			return nil
+		}},
+		stubMigration{name: "202502_add_b", up: func(context.Context, pbclient.AuthenticatedClient) error {
+			calls = append(calls, "202502_add_b")
+			return nil
+		}},
 	}
 
 	if err := runner.RegisterAll(migrations...); err != nil {
@@ -124,9 +133,18 @@ func TestDownRollsBackLatestMigrations(t *testing.T) {
 
 	downCalls := make([]string, 0)
 	migrations := []Migration{
-		stubMigration{name: "202401_add_a", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202401_add_a"); return nil }},
-		stubMigration{name: "202502_add_b", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202502_add_b"); return nil }},
-		stubMigration{name: "202603_add_c", down: func(pbclient.AuthenticatedClient) error { downCalls = append(downCalls, "202603_add_c"); return nil }},
+		stubMigration{name: "202401_add_a", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202401_add_a")
+			return nil
+		}},
+		stubMigration{name: "202502_add_b", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202502_add_b")
+			return nil
+		}},
+		stubMigration{name: "202603_add_c", down: func(context.Context, pbclient.AuthenticatedClient) error {
+			downCalls = append(downCalls, "202603_add_c")
+			return nil
+		}},
 	}
 
 	if err := runner.RegisterAll(migrations...); err != nil {
@@ -217,7 +235,7 @@ func TestRunSerialized(t *testing.T) {
 	runner := NewRunner(client)
 
 	var upCalls atomic.Int64
-	m := stubMigration{name: "202401_alpha", up: func(pbclient.AuthenticatedClient) error {
+	m := stubMigration{name: "202401_alpha", up: func(context.Context, pbclient.AuthenticatedClient) error {
 		time.Sleep(50 * time.Millisecond)
 		upCalls.Add(1)
 		return nil
@@ -249,20 +267,20 @@ func TestRunSerialized(t *testing.T) {
 
 type stubMigration struct {
 	name string
-	up   func(pbclient.AuthenticatedClient) error
-	down func(pbclient.AuthenticatedClient) error
+	up   func(context.Context, pbclient.AuthenticatedClient) error
+	down func(context.Context, pbclient.AuthenticatedClient) error
 }
 
 func (m stubMigration) Name() string { return m.name }
-func (m stubMigration) Up(c pbclient.AuthenticatedClient) error {
+func (m stubMigration) Up(ctx context.Context, c pbclient.AuthenticatedClient) error {
 	if m.up != nil {
-		return m.up(c)
+		return m.up(ctx, c)
 	}
 	return nil
 }
-func (m stubMigration) Down(c pbclient.AuthenticatedClient) error {
+func (m stubMigration) Down(ctx context.Context, c pbclient.AuthenticatedClient) error {
 	if m.down != nil {
-		return m.down(c)
+		return m.down(ctx, c)
 	}
 	return nil
 }
