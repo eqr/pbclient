@@ -1,13 +1,16 @@
 package pbclient_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"testing"
 	"time"
 
 	"github.com/eqr/pbclient"
-	"github.com/eqr/pbclient/migrations"
 	"github.com/eqr/pbclient/testpb"
 )
 
@@ -15,12 +18,11 @@ func TestConsumerAgainstPocketBase(t *testing.T) {
 	pb := testpb.Start(t)
 	client := pb.SuperuserClient(t, "test@example.com")
 
-	// Run migration to create consumer_offsets collection
-	runner := migrations.NewRunner(client, migrations.WithAppName("integration"))
-	runner.Register(migrations.NewConsumerOffsetsMigration())
-	if err := runner.Run(context.Background()); err != nil {
-		t.Fatalf("run migrations: %v", err)
-	}
+	ensureConsumerOffsetsCollection(t, client)
+
+	t.Run("timestamp offset provider", func(t *testing.T) {
+		testConsumerWithOffsetProvider(t, client, pbclient.NewTimestampOffsetProvider())
+	})
 
 	t.Run("id offset provider", func(t *testing.T) {
 		testConsumerWithOffsetProvider(t, client, pbclient.NewIDOffsetProvider())
@@ -45,6 +47,9 @@ func testConsumerWithOffsetProvider(t *testing.T, client pbclient.AuthenticatedC
 
 	// Create consumer
 	consumerGroup := fmt.Sprintf("test-consumer-%s-%d", provider.InitialOffset(), time.Now().UnixNano())
+	if isTimestampProvider {
+		seedTimestampOffset(t, client, consumerGroup, "demo2")
+	}
 	consumer, err := pbclient.NewConsumer[map[string]any](client, "demo2", pbclient.ConsumerOptions{
 		ConsumerGroup:  consumerGroup,
 		OffsetProvider: provider,
@@ -60,11 +65,6 @@ func testConsumerWithOffsetProvider(t *testing.T, client pbclient.AuthenticatedC
 	// Start consumer
 	if err := consumer.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
-	}
-	if isTimestampProvider {
-		// PocketBase "created" values are second-level granular enough in practice
-		// that same-second writes can be filtered out by the initial offset.
-		time.Sleep(1100 * time.Millisecond)
 	}
 
 	// Create some messages
@@ -129,7 +129,6 @@ func testConsumerWithOffsetProvider(t *testing.T, client pbclient.AuthenticatedC
 		if err := consumer2.Start(ctx); err != nil {
 			t.Fatalf("Start (2nd): %v", err)
 		}
-		time.Sleep(1100 * time.Millisecond)
 
 		// Create new messages
 		for i := numMessages; i < numMessages+3; i++ {
@@ -186,12 +185,7 @@ func TestConsumerWithFilter(t *testing.T) {
 	pb := testpb.Start(t)
 	client := pb.SuperuserClient(t, "test@example.com")
 
-	// Run migration
-	runner := migrations.NewRunner(client, migrations.WithAppName("integration"))
-	runner.Register(migrations.NewConsumerOffsetsMigration())
-	if err := runner.Run(context.Background()); err != nil {
-		t.Fatalf("run migrations: %v", err)
-	}
+	ensureConsumerOffsetsCollection(t, client)
 
 	repo := pbclient.NewRepository[map[string]any](client, "demo2")
 	ctx := context.Background()
@@ -225,7 +219,6 @@ func TestConsumerWithFilter(t *testing.T) {
 	if err := consumer.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	time.Sleep(1100 * time.Millisecond)
 
 	// Create messages - some matching filter, some not
 	createdIDs := make([]string, 0)
@@ -289,5 +282,87 @@ func TestConsumerWithFilter(t *testing.T) {
 	// Clean up
 	for _, id := range createdIDs {
 		repo.Delete(ctx, id)
+	}
+}
+
+func seedTimestampOffset(t testing.TB, client pbclient.AuthenticatedClient, consumerGroup, collection string) {
+	t.Helper()
+	offsetRepo := pbclient.NewRepository[map[string]any](client, "consumer_offsets")
+	_, err := offsetRepo.Create(context.Background(), map[string]any{
+		"consumer_id": consumerGroup,
+		"collection":  collection,
+		"last_offset": "1970-01-01T00:00:00Z",
+		"updated":     time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		t.Fatalf("seed timestamp offset: %v", err)
+	}
+}
+
+func ensureConsumerOffsetsCollection(t testing.TB, client pbclient.AuthenticatedClient) {
+	t.Helper()
+	ctx := context.Background()
+
+	resp, err := client.Do(ctx, http.MethodGet, "/api/collections/consumer_offsets", nil)
+	if err != nil {
+		t.Fatalf("check consumer_offsets collection: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusOK {
+		return
+	}
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("check consumer_offsets collection: status=%d body=%s", resp.StatusCode, string(body))
+	}
+
+	payload := map[string]any{
+		"name": "consumer_offsets",
+		"type": "base",
+		"fields": []map[string]any{
+			{
+				"name":     "consumer_id",
+				"type":     "text",
+				"required": true,
+			},
+			{
+				"name":     "collection",
+				"type":     "text",
+				"required": true,
+			},
+			{
+				"name":     "last_offset",
+				"type":     "text",
+				"required": true,
+			},
+			{
+				"name":     "updated",
+				"type":     "date",
+				"required": false,
+			},
+		},
+		"indexes": []string{
+			"CREATE INDEX idx_consumer_collection ON consumer_offsets (consumer_id, collection)",
+		},
+		"listRule":   nil,
+		"viewRule":   nil,
+		"createRule": nil,
+		"updateRule": nil,
+		"deleteRule": nil,
+	}
+
+	encoded, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal consumer_offsets collection payload: %v", err)
+	}
+
+	resp, err = client.Do(ctx, http.MethodPost, "/api/collections", bytes.NewReader(encoded))
+	if err != nil {
+		t.Fatalf("create consumer_offsets collection: %v", err)
+	}
+	body, _ = io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		t.Fatalf("create consumer_offsets collection: status=%d body=%s", resp.StatusCode, string(body))
 	}
 }
