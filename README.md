@@ -233,15 +233,57 @@ Common HTTP statuses map to sentinel errors (`ErrBadRequest`, `ErrUnauthorized`,
 
 `Client` is safe for concurrent use; token access is locked and retries respect context cancellation. Repository and KV helpers share the same client and rely on PocketBase for atomicity.
 
-## Integration Tests
+## Embedded PocketBase Tests
 
-An in-process PocketBase integration test is provided (`pocketbase_integration_test.go`, build tag `integration`). Run with:
+Use `github.com/eqr/pbclient/testpb` to spin up embedded PocketBase in tests and get authenticated `pbclient.AuthenticatedClient` instances.
 
-```bash
-go test -tags=integration ./...
+```go
+package myapp_test
+
+import (
+	"context"
+	"net/http"
+	"testing"
+
+	"github.com/eqr/pbclient"
+	"github.com/eqr/pbclient/testpb"
+)
+
+func TestRepositoryAgainstEmbeddedPocketBase(t *testing.T) {
+	pb := testpb.Start(t)
+	client := pb.SuperuserClient(t, "test@example.com")
+
+	repo := pbclient.NewRepository[map[string]any](client, "demo2")
+	page, err := repo.List(context.Background(), pbclient.ListOptions{PerPage: 1})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(page.Items) == 0 {
+		t.Fatalf("expected seeded records")
+	}
+
+	resp, err := client.Do(context.Background(), http.MethodGet, "/api/collections/demo2", nil)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("collection request failed: err=%v status=%v", err, resp.StatusCode)
+	}
+	resp.Body.Close()
+}
 ```
 
-It reuses PocketBase's bundled test data under GOPATH.
+`testpb.Start` supports options:
+- `testpb.WithDataDir(path)` to override the PocketBase test data directory.
+- `testpb.WithHookBinder(func(app *tests.TestApp) error { ... })` to register hooks before routes are served (`github.com/pocketbase/pocketbase/tests`).
+
+`testpb` itself is not integration-tagged, so you can use it in regular tests.
+
+Run tests with:
+
+```bash
+go test ./...
+```
+
+By default, `testpb` reuses PocketBase's bundled test data from either `vendor/` or module cache.
+If test data is not present in either location, `testpb.Start`-based tests are skipped.
 
 ## Migrations
 

@@ -22,7 +22,7 @@ func (m *ConsumerOffsetsMigration) Up(ctx context.Context, client pbclient.Authe
 	collection := map[string]any{
 		"name": "consumer_offsets",
 		"type": "base",
-		"schema": []map[string]any{
+		"fields": []map[string]any{
 			{
 				"name":     "consumer_id",
 				"type":     "text",
