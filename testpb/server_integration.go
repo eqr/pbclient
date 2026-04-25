@@ -191,17 +191,36 @@ func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io
 }
 
 func pocketBaseDataDir(t testing.TB) string {
+	return pocketBaseDataDirWith(t, build.Default.GOPATH)
+}
+
+func pocketBaseDataDirWith(t testing.TB, gopath string) string {
 	version := pocketBaseVersion()
-	candidates := []string{
-		filepath.Join("vendor", "github.com", "pocketbase", "pocketbase", "tests", "data"),
-		filepath.Join(build.Default.GOPATH, "pkg", "mod", "github.com", "pocketbase", "pocketbase@"+version, "tests", "data"),
-	}
-	for _, dir := range candidates {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
+	relVendor := filepath.Join("vendor", "github.com", "pocketbase", "pocketbase", "tests", "data")
+
+	var checked []string
+	if cwd, err := os.Getwd(); err == nil {
+		for dir := cwd; ; {
+			candidate := filepath.Join(dir, relVendor)
+			checked = append(checked, candidate)
+			if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+				return candidate
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
 		}
 	}
-	t.Skipf("PocketBase test data not found (looked in %v)", candidates)
+
+	modCandidate := filepath.Join(gopath, "pkg", "mod", "github.com", "pocketbase", "pocketbase@"+version, "tests", "data")
+	checked = append(checked, modCandidate)
+	if info, err := os.Stat(modCandidate); err == nil && info.IsDir() {
+		return modCandidate
+	}
+
+	t.Skipf("PocketBase test data not found (looked in %v)", checked)
 	return ""
 }
 
