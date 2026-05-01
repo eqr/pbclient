@@ -431,26 +431,26 @@ func (a httpClientAdapter) Do(
 - Modify: `/Users/eqr/code/pbclient/testpb/server_integration.go`
 - Modify: `/Users/eqr/code/pbclient/migrations/runner_test.go`
 
-- [ ] update `tokenClientAdapter.Do` (server_integration.go:179) to accept
+- [x] update `tokenClientAdapter.Do` (server_integration.go:179) to accept
       `opts ...pbclient.DoOption`. After setting Authorization, call
       `pbclient.PrepareRequest(req, body != nil, opts...)`.
-- [ ] add a godoc comment on **all three** entry points
+- [x] add a godoc comment on **all three** entry points
       (`Server.ClientWithToken`, `Server.ClientForRecord`,
       `Server.SuperuserClient`) noting that `WithAuthStaleStatuses` is a
       no-op for clients returned from these constructors because the
       adapter has no token-refresh lifecycle. Same wording on each so a
       user landing on any one of them sees the caveat.
-- [ ] update `httpClientAdapter.Do` (runner_test.go:454) to accept
+- [x] update `httpClientAdapter.Do` (runner_test.go:454) to accept
       `_ ...pbclient.DoOption` (signature only — opts ignored, test-only
       scaffolding).
-- [ ] write a testpb integration test in `testpb/server_integration_test.go`
+- [x] write a testpb integration test in `testpb/server_integration_test.go`
       (or extend an existing one) verifying that
       `srv.SuperuserClient(t, …).Do(ctx, …, WithHeader("X-Custom","val"))`
       causes the embedded server to receive the `X-Custom` header. Use a
       short-lived test handler if needed.
-- [ ] write a testpb integration test verifying
+- [x] write a testpb integration test verifying
       `WithContentType("application/xml")` is honored on the wire.
-- [ ] run tests: `go test ./...` — must pass before next task.
+- [x] run tests: `go test ./...` — must pass before next task.
 
 ### Task 4: Tests for each option's effect through the canonical `Do`
 

@@ -150,6 +150,11 @@ func (s *Server) Token(t testing.TB, collection, email string) string {
 }
 
 // ClientWithToken returns a pbclient.AuthenticatedClient backed by the embedded server.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) ClientWithToken(token string) pbclient.AuthenticatedClient {
 	return tokenClientAdapter{
 		baseURL: s.http.URL,
@@ -159,12 +164,20 @@ func (s *Server) ClientWithToken(token string) pbclient.AuthenticatedClient {
 }
 
 // ClientForRecord builds a token client for a collection record.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle.
 func (s *Server) ClientForRecord(t testing.TB, collection, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientWithToken(s.Token(t, collection, email))
 }
 
 // SuperuserClient builds a token client for a superuser email.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle.
 func (s *Server) SuperuserClient(t testing.TB, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientForRecord(t, core.CollectionNameSuperusers, email)
@@ -176,7 +189,7 @@ type tokenClientAdapter struct {
 	hc      *http.Client
 }
 
-func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader, _ ...pbclient.DoOption) (*http.Response, error) {
+func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader, opts ...pbclient.DoOption) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/"+strings.TrimLeft(path, "/"), body)
 	if err != nil {
 		return nil, err
@@ -184,9 +197,7 @@ func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
+	pbclient.PrepareRequest(req, body != nil, opts...)
 	return c.hc.Do(req)
 }
 

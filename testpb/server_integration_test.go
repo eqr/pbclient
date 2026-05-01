@@ -6,8 +6,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/eqr/pbclient"
+	"github.com/pocketbase/pocketbase/core"
 	"github.com/pocketbase/pocketbase/tests"
 )
 
@@ -24,6 +27,85 @@ func TestStartAndSuperuserClient(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("status=%d body=%s", resp.StatusCode, string(body))
+	}
+}
+
+func TestSuperuserClient_WithHeaderRoundTrip(t *testing.T) {
+	var (
+		gotCustom      string
+		gotCustomCount int
+	)
+	pb := Start(t, WithHookBinder(func(app *tests.TestApp) error {
+		app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+			e.Router.GET("/test/echo-headers", func(re *core.RequestEvent) error {
+				vals := re.Request.Header.Values("X-Custom")
+				gotCustomCount = len(vals)
+				gotCustom = strings.Join(vals, ",")
+				return re.String(http.StatusOK, "ok")
+			})
+			return e.Next()
+		})
+		return nil
+	}))
+
+	client := pb.SuperuserClient(t, "test@example.com")
+	resp, err := client.Do(
+		context.Background(),
+		http.MethodGet,
+		"/test/echo-headers",
+		nil,
+		pbclient.WithHeader("X-Custom", "first"),
+		pbclient.WithHeader("X-Custom", "second"),
+	)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d body=%s", resp.StatusCode, string(body))
+	}
+	if gotCustomCount != 2 {
+		t.Fatalf("X-Custom value count = %d, want 2 (got %q)", gotCustomCount, gotCustom)
+	}
+	if gotCustom != "first,second" {
+		t.Fatalf("X-Custom values = %q, want %q", gotCustom, "first,second")
+	}
+}
+
+func TestSuperuserClient_WithContentType(t *testing.T) {
+	var gotContentType string
+	pb := Start(t, WithHookBinder(func(app *tests.TestApp) error {
+		app.OnServe().BindFunc(func(e *core.ServeEvent) error {
+			e.Router.POST("/test/echo-content-type", func(re *core.RequestEvent) error {
+				gotContentType = re.Request.Header.Get("Content-Type")
+				return re.String(http.StatusOK, "ok")
+			})
+			return e.Next()
+		})
+		return nil
+	}))
+
+	client := pb.SuperuserClient(t, "test@example.com")
+	resp, err := client.Do(
+		context.Background(),
+		http.MethodPost,
+		"/test/echo-content-type",
+		strings.NewReader("<root/>"),
+		pbclient.WithContentType("application/xml"),
+	)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp.Body)
+		t.Fatalf("status=%d body=%s", resp.StatusCode, string(body))
+	}
+	if gotContentType != "application/xml" {
+		t.Fatalf("Content-Type = %q, want %q", gotContentType, "application/xml")
 	}
 }
 
