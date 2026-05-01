@@ -457,27 +457,27 @@ func (a httpClientAdapter) Do(
 **Files:**
 - Modify: `/Users/eqr/code/pbclient/client_test.go`
 
-- [ ] table-driven test for `WithContentType` through `Do`: case
+- [x] table-driven test for `WithContentType` through `Do`: case
       `"text/plain"` → server sees `text/plain`; case `""` with body → no
       `Content-Type` header sent; case unspecified with body →
       `application/json` (default).
-- [ ] test for `WithHeader` accumulation through `Do`: two calls with same
+- [x] test for `WithHeader` accumulation through `Do`: two calls with same
       key produce two values on the wire; two calls with different keys
       both arrive.
-- [ ] test for `WithHeader("Authorization", …)` through `Do`: the caller
+- [x] test for `WithHeader("Authorization", …)` through `Do`: the caller
       value replaces the default `Bearer <token>` on the wire (single
       value).
-- [ ] test for repeated `WithHeader("Authorization", …)` through `Do`:
+- [x] test for repeated `WithHeader("Authorization", …)` through `Do`:
       wire has exactly one Authorization value (the last one).
-- [ ] test for `WithHeader("Content-Type", …)` ≡ `WithContentType(…)`
+- [x] test for `WithHeader("Content-Type", …)` ≡ `WithContentType(…)`
       parity through `Do`: both produce the same wire `Content-Type`.
-- [ ] test for `WithAuthStaleStatuses(401, 403, 404)` + `WithRetry(1, …)`:
+- [x] test for `WithAuthStaleStatuses(401, 403, 404)` + `WithRetry(1, …)`:
       server returns 404 first, then 200 → final response is 200; token
       mint endpoint hit twice.
-- [ ] test for `WithAuthStaleStatuses()` (empty) + `WithRetry(1, …)`: a 401
+- [x] test for `WithAuthStaleStatuses()` (empty) + `WithRetry(1, …)`: a 401
       response is surfaced to the caller as-is; token is NOT cleared
       (opt-out path).
-- [ ] run tests: `go test ./...` — must pass before next task.
+- [x] run tests: `go test ./...` — must pass before next task.
 
 ### Task 5: Verify acceptance criteria and full suite
 
