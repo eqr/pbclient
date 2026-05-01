@@ -484,13 +484,13 @@ func (a httpClientAdapter) Do(
 **Files:**
 - (no code changes expected)
 
-- [ ] run `go build ./...` — confirms `kv.go`, `repository.go`,
+- [x] run `go build ./...` — confirms `kv.go`, `repository.go`,
       `migrations/runner.go`, `migrations/consumer_offsets.go`, and
       `examples/*.go` all still compile against the new variadic `Do`
       (callers, not implementers).
-- [ ] run `go vet ./...`.
-- [ ] run full test suite: `go test ./...` (includes testpb integration).
-- [ ] (no new tests in this task — verification-only.)
+- [x] run `go vet ./...`.
+- [x] run full test suite: `go test ./...` (includes testpb integration).
+- [x] (no new tests in this task — verification-only.)
 
 ### Task 6: README update and plan archival
 
