@@ -64,6 +64,31 @@ func main() {
 - `WithRetry(maxRetries, backoff)`: retry 429/network errors with exponential backoff.
 - `WithLogger(*slog.Logger)`: structured logging for auth and retries.
 
+## Per-Request Options (Do)
+
+`AuthenticatedClient.Do` accepts a variadic `...DoOption` for tailoring a single request without changing client-level configuration:
+
+- `WithContentType(ct string)`: override the Content-Type. Default is `application/json` when a body is present, none when bodyless. Pass `""` to suppress the header even when sending a body.
+- `WithHeader(key, value string)`: attach an additional header. Caller wins over any default the client would set for that key:
+  - Reserved keys (`Authorization`, `Content-Type`) use Set semantics — repeated calls collapse to the last value.
+  - All other keys use Add semantics — repeated calls accumulate, so multiple values arrive on the wire.
+  - `WithHeader("Content-Type", v)` is exactly equivalent to `WithContentType(v)`.
+- `WithAuthStaleStatuses(codes ...int)`: replace (not extend) the set of statuses that signal a stale auth token. Default is `{401, 403}`. Pass `(401, 403, 404)` to handle PocketBase's rule-check 404 quirk where an expired token surfaces as 404. Pass no arguments to disable stale-token detection entirely.
+
+When a response status is in the stale-auth set, `Do` clears the cached token and, if `WithRetry(>=1, …)` is configured, re-auths and retries the request (bounded by `maxRetries`). With the default `maxRetries == 0` the stale response is returned to the caller as-is, exactly as before.
+
+```go
+resp, err := authed.Do(ctx, http.MethodPost, "/api/collections/widgets/records", body,
+    pbclient.WithContentType("application/xml"),
+    pbclient.WithHeader("X-Trace-Id", "abc123"),
+    pbclient.WithAuthStaleStatuses(401, 403, 404),
+)
+```
+
+### Implementing AuthenticatedClient
+
+If you implement `AuthenticatedClient` yourself (e.g., in a test adapter), call `pbclient.PrepareRequest(req, hasBody, opts...)` after setting Authorization to apply the same Content-Type and header semantics as the canonical `Do`. `WithAuthStaleStatuses` only takes effect inside the canonical `authenticatedClient.Do` retry loop; custom adapters with no token-refresh lifecycle should treat it as a no-op.
+
 ## Repository Usage
 
 ```go
@@ -274,6 +299,8 @@ func TestRepositoryAgainstEmbeddedPocketBase(t *testing.T) {
 - `testpb.WithDataDir(path)` to override the PocketBase test data directory.
 - `testpb.WithHookBinder(func(app *tests.TestApp) error { ... })` to register hooks before routes are served (`github.com/pocketbase/pocketbase/tests`).
 
+**Caveat about `DoOption`s on testpb clients.** Clients returned by `Server.ClientWithToken`, `Server.ClientForRecord`, and `Server.SuperuserClient` honor `WithContentType` and `WithHeader` on the wire (via `pbclient.PrepareRequest`), but treat `WithAuthStaleStatuses` as a no-op — the test adapter has no token-refresh lifecycle, so there is nothing to retry against.
+
 `testpb` itself is not integration-tagged, so you can use it in regular tests.
 
 Run tests with:
@@ -304,7 +331,15 @@ To disable auto-creation and require a pre-provisioned collection, pass `migrati
 
 MIT – see `LICENSE` for details.
 
-## Release Notes (v0.0.1)
+## Release Notes
+
+### v0.1.0
+
+- `AuthenticatedClient.Do` now takes a variadic `...DoOption` parameter. **Interface change**: anyone who *implements* `AuthenticatedClient` (e.g., custom test mocks) must widen their `Do` signature. Direct callers are source-compatible because the new parameter is variadic.
+- New options: `WithContentType`, `WithHeader`, `WithAuthStaleStatuses`. New helper `PrepareRequest` for external implementers of the interface.
+- **Behavior change**: a response whose status is in the stale-auth set (default `{401, 403}`) now triggers an in-call retry when `WithRetry(>=1, …)` is configured — the token is cleared, re-auth runs, and the request is re-issued (bounded by `maxRetries`). Callers using the default `maxRetries == 0` see no behavior change: the stale response is still returned as-is.
+
+### v0.0.1
 
 - Client with lazy admin auth, retries, and token refresh.
 - Generic repository with CRUD, filtering, pagination helpers.

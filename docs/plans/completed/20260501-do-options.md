@@ -499,7 +499,7 @@ func (a httpClientAdapter) Do(
 - Create: `/Users/eqr/code/pbclient/docs/plans/completed/` (directory)
 - Move: this plan → `docs/plans/completed/20260501-do-options.md`
 
-- [ ] document `WithContentType`, `WithHeader`, `WithAuthStaleStatuses`,
+- [x] document `WithContentType`, `WithHeader`, `WithAuthStaleStatuses`,
       and `PrepareRequest` in `README.md` with a short usage example
       showing all three options together. Spell out the rules explicitly:
       - "caller wins" for `WithHeader` collisions (reserved keys
@@ -507,16 +507,16 @@ func (a httpClientAdapter) Do(
         unreserved keys accumulate via Add).
       - `WithHeader("Content-Type", v)` is equivalent to
         `WithContentType(v)`.
-- [ ] in the testpb section of README, add a clearly-marked caveat that
+- [x] in the testpb section of README, add a clearly-marked caveat that
       clients returned by `Server.ClientWithToken`,
       `Server.ClientForRecord`, and `Server.SuperuserClient` honor
       `WithContentType` and `WithHeader` but treat `WithAuthStaleStatuses`
       as a no-op (no token-refresh lifecycle in the adapter).
-- [ ] note the v0.1.0 interface change and the new stale-auth retry
+- [x] note the v0.1.0 interface change and the new stale-auth retry
       behavior in README.
-- [ ] mark all task checkboxes `[x]` in this plan file.
-- [ ] `mkdir -p docs/plans/completed` (does not exist yet).
-- [ ] move this plan to `docs/plans/completed/`.
+- [x] mark all task checkboxes `[x]` in this plan file.
+- [x] `mkdir -p docs/plans/completed` (does not exist yet).
+- [x] move this plan to `docs/plans/completed/`.
 
 ## Post-Completion
 
