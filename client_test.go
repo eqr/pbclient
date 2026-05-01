@@ -217,6 +217,144 @@ func (t *flakyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(req)
 }
 
+func TestWithHeaderUnreservedAccumulates(t *testing.T) {
+	cfg := defaultDoConfig(false)
+	WithHeader("X-Foo", "a")(&cfg)
+	WithHeader("X-Foo", "b")(&cfg)
+
+	got := cfg.extraHeaders.Values("X-Foo")
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("expected [a b], got %v", got)
+	}
+}
+
+func TestWithHeaderReservedAuthorizationLastWins(t *testing.T) {
+	cfg := defaultDoConfig(false)
+	WithHeader("Authorization", "A")(&cfg)
+	WithHeader("Authorization", "B")(&cfg)
+
+	got := cfg.extraHeaders.Values("Authorization")
+	if len(got) != 1 || got[0] != "B" {
+		t.Fatalf("expected [B], got %v", got)
+	}
+}
+
+func TestWithHeaderReservedContentTypeCanonicalizedSet(t *testing.T) {
+	cfg := defaultDoConfig(false)
+	WithHeader("content-type", "X")(&cfg)
+	WithHeader("Content-Type", "Y")(&cfg)
+
+	if got := cfg.extraHeaders.Get("Content-Type"); got != "Y" {
+		t.Fatalf("expected Y, got %q", got)
+	}
+	if vs := cfg.extraHeaders.Values("Content-Type"); len(vs) != 1 {
+		t.Fatalf("expected single value, got %v", vs)
+	}
+}
+
+func TestWithAuthStaleStatusesEmptyArgs(t *testing.T) {
+	cfg := defaultDoConfig(false)
+	WithAuthStaleStatuses()(&cfg)
+
+	if len(cfg.authStaleStatuses) != 0 {
+		t.Fatalf("expected empty slice, got %v", cfg.authStaleStatuses)
+	}
+}
+
+func TestWithAuthStaleStatusesReplacesDefaults(t *testing.T) {
+	cfg := defaultDoConfig(false)
+	WithAuthStaleStatuses(404)(&cfg)
+
+	if len(cfg.authStaleStatuses) != 1 || cfg.authStaleStatuses[0] != 404 {
+		t.Fatalf("expected [404], got %v", cfg.authStaleStatuses)
+	}
+}
+
+func TestPrepareRequestDefaultJSONForBody(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodPost, "http://x/", nil)
+	PrepareRequest(req, true)
+
+	if got := req.Header.Get("Content-Type"); got != "application/json" {
+		t.Fatalf("expected application/json, got %q", got)
+	}
+}
+
+func TestPrepareRequestEmptyContentTypeSuppresses(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodPost, "http://x/", nil)
+	PrepareRequest(req, true, WithContentType(""))
+
+	if got := req.Header.Values("Content-Type"); len(got) != 0 {
+		t.Fatalf("expected no Content-Type header, got %v", got)
+	}
+}
+
+func TestPrepareRequestNoBodyNoContentType(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+	PrepareRequest(req, false)
+
+	if got := req.Header.Values("Content-Type"); len(got) != 0 {
+		t.Fatalf("expected no Content-Type header, got %v", got)
+	}
+}
+
+func TestPrepareRequestUnreservedAccumulates(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+	PrepareRequest(req, false, WithHeader("X-Foo", "a"), WithHeader("X-Foo", "b"))
+
+	got := req.Header.Values("X-Foo")
+	if len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("expected [a b], got %v", got)
+	}
+}
+
+func TestPrepareRequestAuthorizationCallerWins(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+	req.Header.Set("Authorization", "Bearer default")
+	PrepareRequest(req, false, WithHeader("Authorization", "Custom"))
+
+	got := req.Header.Values("Authorization")
+	if len(got) != 1 || got[0] != "Custom" {
+		t.Fatalf("expected [Custom], got %v", got)
+	}
+}
+
+func TestPrepareRequestRepeatedAuthorizationLastWins(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+	req.Header.Set("Authorization", "Bearer default")
+	PrepareRequest(req, false,
+		WithHeader("Authorization", "A"),
+		WithHeader("Authorization", "B"),
+	)
+
+	got := req.Header.Values("Authorization")
+	if len(got) != 1 || got[0] != "B" {
+		t.Fatalf("expected [B], got %v", got)
+	}
+}
+
+func TestPrepareRequestContentTypeParity(t *testing.T) {
+	reqA, _ := http.NewRequest(http.MethodPost, "http://x/", nil)
+	PrepareRequest(reqA, true, WithHeader("Content-Type", "application/xml"))
+
+	reqB, _ := http.NewRequest(http.MethodPost, "http://x/", nil)
+	PrepareRequest(reqB, true, WithContentType("application/xml"))
+
+	a := reqA.Header.Values("Content-Type")
+	b := reqB.Header.Values("Content-Type")
+	if len(a) != len(b) || len(a) != 1 || a[0] != b[0] || a[0] != "application/xml" {
+		t.Fatalf("expected parity [application/xml], got a=%v b=%v", a, b)
+	}
+}
+
+func TestPrepareRequestNilOptionIgnored(t *testing.T) {
+	req, _ := http.NewRequest(http.MethodGet, "http://x/", nil)
+	PrepareRequest(req, false, nil, WithHeader("X-Foo", "a"), nil)
+
+	if got := req.Header.Get("X-Foo"); got != "a" {
+		t.Fatalf("expected a, got %q", got)
+	}
+}
+
 func TestEnsureAuthenticatedSingleFlight(t *testing.T) {
 	var authCalls int
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

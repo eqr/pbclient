@@ -74,6 +74,97 @@ func WithRetry(maxRetries int, backoff time.Duration) ClientOption {
 	}
 }
 
+// DoOption configures a single Do invocation.
+type DoOption func(*doConfig)
+
+// doConfig is the per-request configuration assembled from DoOptions.
+type doConfig struct {
+	contentType       string
+	extraHeaders      http.Header
+	authStaleStatuses []int
+}
+
+func defaultDoConfig(hasBody bool) doConfig {
+	cfg := doConfig{
+		extraHeaders:      http.Header{},
+		authStaleStatuses: []int{http.StatusUnauthorized, http.StatusForbidden},
+	}
+	if hasBody {
+		cfg.contentType = "application/json"
+	}
+	return cfg
+}
+
+// reservedHeaderKeys are headers whose semantics are single-value per HTTP
+// spec; WithHeader uses Set for these so repeated calls collapse to the
+// final value rather than accumulating.
+var reservedHeaderKeys = map[string]struct{}{
+	"Authorization": {},
+	"Content-Type":  {},
+}
+
+// WithContentType sets the Content-Type header sent with the request. An
+// empty string suppresses the default Content-Type entirely.
+func WithContentType(ct string) DoOption {
+	return func(c *doConfig) { c.contentType = ct }
+}
+
+// WithHeader adds a header to the request. For reserved keys
+// (Authorization, Content-Type) repeated calls collapse to the last value
+// (Set semantics). For other keys values accumulate (Add semantics). A
+// WithHeader value for any key replaces whatever defaults the client had
+// set for that key.
+func WithHeader(k, v string) DoOption {
+	return func(c *doConfig) {
+		if _, reserved := reservedHeaderKeys[http.CanonicalHeaderKey(k)]; reserved {
+			c.extraHeaders.Set(k, v)
+		} else {
+			c.extraHeaders.Add(k, v)
+		}
+	}
+}
+
+// WithAuthStaleStatuses replaces the set of HTTP statuses treated as a
+// signal that the auth token is stale. Default is {401, 403}. Pass
+// (401, 403, 404) to handle the PocketBase rule-check 404 quirk; pass no
+// arguments to disable stale-token detection entirely.
+func WithAuthStaleStatuses(codes ...int) DoOption {
+	return func(c *doConfig) {
+		c.authStaleStatuses = append(c.authStaleStatuses[:0:0], codes...)
+	}
+}
+
+// applyDoConfig sets Content-Type from cfg.contentType (when non-empty) and
+// merges cfg.extraHeaders into req.Header. Any key present in extraHeaders
+// replaces whatever is on req.Header for that key. Caller is responsible
+// for setting Authorization (if any) BEFORE invoking applyDoConfig, so an
+// extraHeaders entry for "Authorization" can override.
+func applyDoConfig(req *http.Request, cfg *doConfig) {
+	if cfg.contentType != "" {
+		req.Header.Set("Content-Type", cfg.contentType)
+	}
+	for k, vs := range cfg.extraHeaders {
+		req.Header.Del(k)
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+}
+
+// PrepareRequest applies DoOptions to req. It is the single entry point
+// used by external AuthenticatedClient implementations (such as the
+// testpb adapters) so that custom Do impls produce the same on-the-wire
+// shape as the canonical authenticatedClient.Do.
+func PrepareRequest(req *http.Request, hasBody bool, opts ...DoOption) {
+	cfg := defaultDoConfig(hasBody)
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	applyDoConfig(req, &cfg)
+}
+
 // client is the implementation of Client.
 type client struct {
 	baseURL    string

@@ -358,15 +358,15 @@ func (a httpClientAdapter) Do(
 - Modify: `/Users/eqr/code/pbclient/client.go`
 - Modify: `/Users/eqr/code/pbclient/client_test.go`
 
-- [ ] add `doConfig` struct, `DoOption` type, and `defaultDoConfig(hasBody bool)`
+- [x] add `doConfig` struct, `DoOption` type, and `defaultDoConfig(hasBody bool)`
       to `client.go` (place near the existing option types).
-- [ ] add `WithContentType`, `WithHeader`, `WithAuthStaleStatuses` constructors.
-- [ ] add unexported helper `applyDoConfig(req *http.Request, cfg *doConfig)`.
-- [ ] add exported `PrepareRequest(req *http.Request, hasBody bool, opts ...DoOption)`
+- [x] add `WithContentType`, `WithHeader`, `WithAuthStaleStatuses` constructors.
+- [x] add unexported helper `applyDoConfig(req *http.Request, cfg *doConfig)`.
+- [x] add exported `PrepareRequest(req *http.Request, hasBody bool, opts ...DoOption)`
       that builds `defaultDoConfig(hasBody)`, applies each non-nil opt, then
       calls `applyDoConfig`. This is the single entry point external adapters
       use.
-- [ ] write tests in `client_test.go` exercising:
+- [x] write tests in `client_test.go` exercising:
       - each constructor mutates `doConfig` correctly:
         - `WithHeader("X-Foo","a")` + `WithHeader("X-Foo","b")` →
           `extraHeaders["X-Foo"] = ["a","b"]` (Add for unreserved).
@@ -394,7 +394,7 @@ func (a httpClientAdapter) Do(
       - `PrepareRequest` parity: `WithHeader("Content-Type","application/xml")`
         and `WithContentType("application/xml")` produce identical
         `req.Header.Values("Content-Type")` output.
-- [ ] run tests: `go test ./...` — must pass before next task.
+- [x] run tests: `go test ./...` — must pass before next task.
 
 ### Task 2: Wire `doConfig` into `authenticatedClient.Do`, change stale-auth to retry
 
