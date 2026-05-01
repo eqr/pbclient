@@ -29,7 +29,7 @@ type Client interface {
 
 // AuthenticatedClient provides authenticated HTTP access to PocketBase.
 type AuthenticatedClient interface {
-	Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error)
+	Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error)
 }
 
 // ClientOption configures optional Client settings.
@@ -289,7 +289,7 @@ type authenticatedClient struct {
 }
 
 // Do executes an authenticated HTTP request with retries.
-func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -301,6 +301,13 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 			return nil, fmt.Errorf("read request body: %w", err)
 		}
 		bodyBytes = data
+	}
+
+	cfg := defaultDoConfig(bodyBytes != nil)
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
 	}
 
 	url := ac.client.baseURL + "/" + strings.TrimLeft(path, "/")
@@ -325,9 +332,7 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
-		if bodyBytes != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		applyDoConfig(req, &cfg)
 
 		resp, err := ac.client.httpClient.Do(req)
 		if err != nil {
@@ -340,8 +345,16 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 			continue
 		}
 
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		if containsInt(cfg.authStaleStatuses, resp.StatusCode) {
 			ac.clearToken()
+			if attempt < attempts {
+				resp.Body.Close()
+				if waitErr := ac.wait(ctx, attempt); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
+			return resp, nil
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < attempts {
@@ -356,6 +369,15 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 	}
 
 	return nil, errors.New("request failed after retries")
+}
+
+func containsInt(xs []int, v int) bool {
+	for _, x := range xs {
+		if x == v {
+			return true
+		}
+	}
+	return false
 }
 
 func (ac *authenticatedClient) ensureAuthenticated() error {

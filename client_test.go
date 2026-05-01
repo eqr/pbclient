@@ -355,6 +355,129 @@ func TestPrepareRequestNilOptionIgnored(t *testing.T) {
 	}
 }
 
+func TestDoStaleAuthNoRetryReturns401(t *testing.T) {
+	var calls int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/collections/users/auth-with-password" {
+			_, _ = w.Write([]byte(`{"token":"ok"}`))
+			return
+		}
+		calls++
+		http.Error(w, "denied", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	c := rawClient.(*client)
+	ac := &authenticatedClient{
+		client:       c,
+		creds:        Credentials{Email: "admin@example.com", Password: "password"},
+		authEndpoint: userAuthEndpoint,
+		token:        "token",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodGet, "/anything", nil)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 surfaced to caller, got %d", resp.StatusCode)
+	}
+	if ac.readToken() != "" {
+		t.Fatalf("token should be cleared on 401")
+	}
+	if calls != 1 {
+		t.Fatalf("expected 1 call (no retry), got %d", calls)
+	}
+}
+
+func TestDoStaleAuthRetryRefreshesToken(t *testing.T) {
+	var protectedCalls, authCalls int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/collections/users/auth-with-password" {
+			authCalls++
+			_, _ = w.Write([]byte(`{"token":"fresh"}`))
+			return
+		}
+		protectedCalls++
+		if protectedCalls == 1 {
+			http.Error(w, "denied", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()), WithRetry(1, time.Millisecond))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	c := rawClient.(*client)
+	ac := &authenticatedClient{
+		client:       c,
+		creds:        Credentials{Email: "admin@example.com", Password: "password"},
+		authEndpoint: userAuthEndpoint,
+		token:        "stale",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodGet, "/anything", nil)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after retry, got %d", resp.StatusCode)
+	}
+	if protectedCalls != 2 {
+		t.Fatalf("expected 2 protected calls, got %d", protectedCalls)
+	}
+	if authCalls != 1 {
+		t.Fatalf("expected 1 token mint after stale auth, got %d", authCalls)
+	}
+	if ac.readToken() != "fresh" {
+		t.Fatalf("expected fresh token, got %q", ac.readToken())
+	}
+}
+
+func TestDoDefault404DoesNotClearToken(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "missing", http.StatusNotFound)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	c := rawClient.(*client)
+	ac := &authenticatedClient{
+		client:       c,
+		token:        "token",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodGet, "/missing", nil)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404, got %d", resp.StatusCode)
+	}
+	if ac.readToken() != "token" {
+		t.Fatalf("token should not be cleared on default 404, got %q", ac.readToken())
+	}
+}
+
 func TestEnsureAuthenticatedSingleFlight(t *testing.T) {
 	var authCalls int
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

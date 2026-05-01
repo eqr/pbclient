@@ -176,7 +176,7 @@ type tokenClientAdapter struct {
 	hc      *http.Client
 }
 
-func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader, _ ...pbclient.DoOption) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/"+strings.TrimLeft(path, "/"), body)
 	if err != nil {
 		return nil, err

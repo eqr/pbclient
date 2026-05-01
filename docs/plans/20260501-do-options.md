@@ -402,28 +402,28 @@ func (a httpClientAdapter) Do(
 - Modify: `/Users/eqr/code/pbclient/client.go`
 - Modify: `/Users/eqr/code/pbclient/client_test.go`
 
-- [ ] change the `AuthenticatedClient.Do` interface method signature
+- [x] change the `AuthenticatedClient.Do` interface method signature
       (client.go:32) to accept `opts ...DoOption`.
-- [ ] change the `authenticatedClient.Do` impl signature (client.go:201) to
+- [x] change the `authenticatedClient.Do` impl signature (client.go:201) to
       match.
-- [ ] inside `Do`, build `cfg := defaultDoConfig(bodyBytes != nil)` and apply
+- [x] inside `Do`, build `cfg := defaultDoConfig(bodyBytes != nil)` and apply
       each non-nil opt before the retry loop.
-- [ ] remove the inline `Content-Type` set (client.go:237–239).
-- [ ] after the Authorization header is set on each iteration, call
+- [x] remove the inline `Content-Type` set (client.go:237–239).
+- [x] after the Authorization header is set on each iteration, call
       `applyDoConfig(req, &cfg)`.
-- [ ] replace the `{401, 403}` literal check (client.go:252) with a
+- [x] replace the `{401, 403}` literal check (client.go:252) with a
       stale-status retry: on hit → `clearToken`, and if `attempt < attempts`,
       close body, `wait`, `continue`; otherwise return the response.
-- [ ] write a regression test: default `Do` (no opts) with `maxRetries == 0`
+- [x] write a regression test: default `Do` (no opts) with `maxRetries == 0`
       against a 401 — token is cleared, the 401 response is returned to the
       caller (current behavior preserved when no retries configured).
-- [ ] write a NEW behavior test: default `Do` with `WithRetry(1, …)` against
+- [x] write a NEW behavior test: default `Do` with `WithRetry(1, …)` against
       a server that returns 401 then 200 — final response is 200, the
       token-mint endpoint is hit twice (once initial, once after stale
       auth).
-- [ ] write a regression test: default `Do` against a 404 — token is **not**
+- [x] write a regression test: default `Do` against a 404 — token is **not**
       cleared (default stale set is `{401, 403}` only).
-- [ ] run tests: `go test ./...` — must pass before next task.
+- [x] run tests: `go test ./...` — must pass before next task.
 
 ### Task 3: Update in-repo `AuthenticatedClient` implementers
 
