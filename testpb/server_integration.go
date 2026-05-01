@@ -167,7 +167,8 @@ func (s *Server) ClientWithToken(token string) pbclient.AuthenticatedClient {
 //
 // The returned client honors pbclient.WithContentType and pbclient.WithHeader
 // on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
-// because the adapter has no token-refresh lifecycle.
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) ClientForRecord(t testing.TB, collection, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientWithToken(s.Token(t, collection, email))
@@ -177,7 +178,8 @@ func (s *Server) ClientForRecord(t testing.TB, collection, email string) pbclien
 //
 // The returned client honors pbclient.WithContentType and pbclient.WithHeader
 // on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
-// because the adapter has no token-refresh lifecycle.
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) SuperuserClient(t testing.TB, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientForRecord(t, core.CollectionNameSuperusers, email)

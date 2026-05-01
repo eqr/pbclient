@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,10 @@ type Client interface {
 }
 
 // AuthenticatedClient provides authenticated HTTP access to PocketBase.
+//
+// Custom implementations should call PrepareRequest after setting
+// Authorization on the request to apply DoOption semantics consistently
+// with the canonical implementation.
 type AuthenticatedClient interface {
 	Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error)
 }
@@ -95,14 +100,6 @@ func defaultDoConfig(hasBody bool) doConfig {
 	return cfg
 }
 
-// reservedHeaderKeys are headers whose semantics are single-value per HTTP
-// spec; WithHeader uses Set for these so repeated calls collapse to the
-// final value rather than accumulating.
-var reservedHeaderKeys = map[string]struct{}{
-	"Authorization": {},
-	"Content-Type":  {},
-}
-
 // WithContentType sets the Content-Type header sent with the request. An
 // empty string suppresses the default Content-Type entirely.
 func WithContentType(ct string) DoOption {
@@ -116,9 +113,10 @@ func WithContentType(ct string) DoOption {
 // set for that key.
 func WithHeader(k, v string) DoOption {
 	return func(c *doConfig) {
-		if _, reserved := reservedHeaderKeys[http.CanonicalHeaderKey(k)]; reserved {
+		switch http.CanonicalHeaderKey(k) {
+		case "Authorization", "Content-Type":
 			c.extraHeaders.Set(k, v)
-		} else {
+		default:
 			c.extraHeaders.Add(k, v)
 		}
 	}
@@ -289,6 +287,14 @@ type authenticatedClient struct {
 }
 
 // Do executes an authenticated HTTP request with retries.
+//
+// opts tailor a single request: WithContentType overrides the default
+// Content-Type, WithHeader attaches additional headers (caller wins over
+// client defaults), and WithAuthStaleStatuses replaces the set of HTTP
+// statuses treated as stale-auth signals (default {401, 403}). On a
+// stale-auth response Do clears the cached token; if WithRetry has set
+// maxRetries >= 1, Do then re-auths and retries the request, otherwise
+// the stale response is returned to the caller as-is.
 func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -345,7 +351,7 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 			continue
 		}
 
-		if containsInt(cfg.authStaleStatuses, resp.StatusCode) {
+		if slices.Contains(cfg.authStaleStatuses, resp.StatusCode) {
 			ac.clearToken()
 			if attempt < attempts {
 				resp.Body.Close()
@@ -369,15 +375,6 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 	}
 
 	return nil, errors.New("request failed after retries")
-}
-
-func containsInt(xs []int, v int) bool {
-	for _, x := range xs {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 func (ac *authenticatedClient) ensureAuthenticated() error {
