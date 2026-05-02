@@ -793,6 +793,188 @@ func TestDoWithAuthStaleStatusesEmptyOptOut(t *testing.T) {
 	}
 }
 
+func TestDoCallerAuthorizationDoesNotClearClientToken(t *testing.T) {
+	var protectedCalls, authCalls int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/collections/users/auth-with-password" {
+			authCalls++
+			_, _ = w.Write([]byte(`{"token":"fresh"}`))
+			return
+		}
+		protectedCalls++
+		http.Error(w, "denied", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()), WithRetry(2, time.Millisecond))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := &authenticatedClient{
+		client:       rawClient.(*client),
+		creds:        Credentials{Email: "admin@example.com", Password: "password"},
+		authEndpoint: userAuthEndpoint,
+		token:        "client-token",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodGet, "/anything", nil,
+		WithHeader("Authorization", "Bearer caller-supplied"),
+	)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 surfaced to caller, got %d", resp.StatusCode)
+	}
+	if ac.readToken() != "client-token" {
+		t.Fatalf("client token must NOT be cleared when caller supplied Authorization, got %q", ac.readToken())
+	}
+	if protectedCalls != 1 {
+		t.Fatalf("expected 1 protected call (no stale-auth retry on caller-supplied auth), got %d", protectedCalls)
+	}
+	if authCalls != 0 {
+		t.Fatalf("expected 0 token mints (no reauth on caller-supplied auth), got %d", authCalls)
+	}
+}
+
+func TestDoCallerAuthorizationSuppressionOptsOut(t *testing.T) {
+	var protectedCalls int
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/collections/users/auth-with-password" {
+			_, _ = w.Write([]byte(`{"token":"fresh"}`))
+			return
+		}
+		protectedCalls++
+		// Verify no Authorization header — caller suppressed it.
+		if got := r.Header.Values("Authorization"); len(got) != 0 {
+			t.Errorf("expected suppressed Authorization, got %v", got)
+		}
+		http.Error(w, "denied", http.StatusUnauthorized)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()), WithRetry(2, time.Millisecond))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := &authenticatedClient{
+		client:       rawClient.(*client),
+		creds:        Credentials{Email: "admin@example.com", Password: "password"},
+		authEndpoint: userAuthEndpoint,
+		token:        "client-token",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodGet, "/anything", nil,
+		WithHeader("Authorization", ""),
+	)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if ac.readToken() != "client-token" {
+		t.Fatalf("client token must NOT be cleared when caller suppressed Authorization, got %q", ac.readToken())
+	}
+	if protectedCalls != 1 {
+		t.Fatalf("expected 1 protected call (no stale-auth retry), got %d", protectedCalls)
+	}
+}
+
+func TestDoContentTypeSuppressionViaWithHeader(t *testing.T) {
+	var got []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Values("Content-Type")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()))
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	ac := &authenticatedClient{
+		client:       rawClient.(*client),
+		token:        "token",
+		tokenExpires: time.Now().Add(time.Hour),
+	}
+
+	resp, err := ac.Do(context.Background(), http.MethodPost, "/anything",
+		strings.NewReader(`payload`),
+		WithHeader("Content-Type", ""),
+	)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	resp.Body.Close()
+
+	if len(got) != 0 {
+		t.Fatalf("expected no Content-Type (suppressed via WithHeader), got %v", got)
+	}
+}
+
+func TestDoContentTypeLastOptionWins(t *testing.T) {
+	cases := []struct {
+		name string
+		opts []DoOption
+		want string
+	}{
+		{
+			name: "WithContentType then WithHeader",
+			opts: []DoOption{
+				WithContentType("text/plain"),
+				WithHeader("Content-Type", "application/xml"),
+			},
+			want: "application/xml",
+		},
+		{
+			name: "WithHeader then WithContentType",
+			opts: []DoOption{
+				WithHeader("Content-Type", "application/xml"),
+				WithContentType("text/plain"),
+			},
+			want: "text/plain",
+		},
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				got = r.Header.Values("Content-Type")
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer ts.Close()
+
+			rawClient, err := NewClient(ts.URL, WithHTTPClient(ts.Client()))
+			if err != nil {
+				t.Fatalf("NewClient: %v", err)
+			}
+			ac := &authenticatedClient{
+				client:       rawClient.(*client),
+				token:        "token",
+				tokenExpires: time.Now().Add(time.Hour),
+			}
+
+			resp, err := ac.Do(context.Background(), http.MethodPost, "/anything",
+				strings.NewReader(`x`), tc.opts...,
+			)
+			if err != nil {
+				t.Fatalf("Do: %v", err)
+			}
+			resp.Body.Close()
+
+			if len(got) != 1 || got[0] != tc.want {
+				t.Fatalf("expected [%s], got %v", tc.want, got)
+			}
+		})
+	}
+}
+
 func TestEnsureAuthenticatedSingleFlight(t *testing.T) {
 	var authCalls int
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

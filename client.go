@@ -84,7 +84,6 @@ type DoOption func(*doConfig)
 
 // doConfig is the per-request configuration assembled from DoOptions.
 type doConfig struct {
-	contentType       string
 	extraHeaders      http.Header
 	authStaleStatuses []int
 }
@@ -95,28 +94,40 @@ func defaultDoConfig(hasBody bool) doConfig {
 		authStaleStatuses: []int{http.StatusUnauthorized, http.StatusForbidden},
 	}
 	if hasBody {
-		cfg.contentType = "application/json"
+		cfg.extraHeaders.Set("Content-Type", "application/json")
 	}
 	return cfg
 }
 
+// isReservedHeader reports whether k is a header whose semantics are
+// single-value per HTTP spec; such headers use Set semantics in WithHeader
+// and support the empty-value suppression sentinel in applyDoConfig.
+func isReservedHeader(canonical string) bool {
+	switch canonical {
+	case "Authorization", "Content-Type":
+		return true
+	}
+	return false
+}
+
 // WithContentType sets the Content-Type header sent with the request. An
-// empty string suppresses the default Content-Type entirely.
+// empty string suppresses Content-Type entirely (no header on the wire).
+// Equivalent to WithHeader("Content-Type", ct); both forms write to the
+// same slot, so last call wins regardless of which form was used.
 func WithContentType(ct string) DoOption {
-	return func(c *doConfig) { c.contentType = ct }
+	return func(c *doConfig) { c.extraHeaders.Set("Content-Type", ct) }
 }
 
 // WithHeader adds a header to the request. For reserved keys
 // (Authorization, Content-Type) repeated calls collapse to the last value
-// (Set semantics). For other keys values accumulate (Add semantics). A
-// WithHeader value for any key replaces whatever defaults the client had
-// set for that key.
+// (Set semantics) and an empty value suppresses the header entirely. For
+// other keys values accumulate (Add semantics). A WithHeader value for any
+// key replaces whatever defaults the client had set for that key.
 func WithHeader(k, v string) DoOption {
 	return func(c *doConfig) {
-		switch http.CanonicalHeaderKey(k) {
-		case "Authorization", "Content-Type":
+		if isReservedHeader(http.CanonicalHeaderKey(k)) {
 			c.extraHeaders.Set(k, v)
-		default:
+		} else {
 			c.extraHeaders.Add(k, v)
 		}
 	}
@@ -132,19 +143,22 @@ func WithAuthStaleStatuses(codes ...int) DoOption {
 	}
 }
 
-// applyDoConfig sets Content-Type from cfg.contentType (when non-empty) and
-// merges cfg.extraHeaders into req.Header. Any key present in extraHeaders
-// replaces whatever is on req.Header for that key. Caller is responsible
-// for setting Authorization (if any) BEFORE invoking applyDoConfig, so an
-// extraHeaders entry for "Authorization" can override.
+// applyDoConfig merges cfg.extraHeaders into req.Header. Any key present
+// in extraHeaders replaces whatever is on req.Header for that key. For
+// reserved keys (Authorization, Content-Type), a single empty value is
+// treated as a suppression sentinel: the header is removed and not
+// re-added. Caller is responsible for setting Authorization (if any)
+// BEFORE invoking applyDoConfig so an extraHeaders entry for
+// "Authorization" can override or suppress it.
 func applyDoConfig(req *http.Request, cfg *doConfig) {
-	if cfg.contentType != "" {
-		req.Header.Set("Content-Type", cfg.contentType)
-	}
 	for k, vs := range cfg.extraHeaders {
-		req.Header.Del(k)
+		canonical := http.CanonicalHeaderKey(k)
+		req.Header.Del(canonical)
+		if isReservedHeader(canonical) && len(vs) == 1 && vs[0] == "" {
+			continue
+		}
 		for _, v := range vs {
-			req.Header.Add(k, v)
+			req.Header.Add(canonical, v)
 		}
 	}
 }
@@ -295,6 +309,13 @@ type authenticatedClient struct {
 // stale-auth response Do clears the cached token; if WithRetry has set
 // maxRetries >= 1, Do then re-auths and retries the request, otherwise
 // the stale response is returned to the caller as-is.
+//
+// If the caller supplies their own Authorization via
+// WithHeader("Authorization", ...) — including an empty value to suppress
+// the bearer — stale-auth handling is skipped: the cached client token is
+// not cleared and Do does not retry on a stale-auth status, since the
+// failing request did not use the client's credentials. Other retry
+// classes (network errors, 429) continue to apply.
 func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -352,13 +373,20 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 		}
 
 		if slices.Contains(cfg.authStaleStatuses, resp.StatusCode) {
-			ac.clearToken()
-			if attempt < attempts {
-				resp.Body.Close()
-				if waitErr := ac.wait(ctx, attempt); waitErr != nil {
-					return nil, waitErr
+			// Skip stale-auth handling if caller supplied their own
+			// Authorization header (any value, including empty for
+			// suppression). The cached client token wasn't used for this
+			// request, so clearing it and reauthing would couple shared
+			// client state to credentials the client doesn't own.
+			if _, callerAuth := cfg.extraHeaders["Authorization"]; !callerAuth {
+				ac.clearToken()
+				if attempt < attempts {
+					resp.Body.Close()
+					if waitErr := ac.wait(ctx, attempt); waitErr != nil {
+						return nil, waitErr
+					}
+					continue
 				}
-				continue
 			}
 			return resp, nil
 		}

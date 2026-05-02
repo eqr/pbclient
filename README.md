@@ -70,12 +70,14 @@ func main() {
 
 - `WithContentType(ct string)`: override the Content-Type. Default is `application/json` when a body is present, none when bodyless. Pass `""` to suppress the header even when sending a body.
 - `WithHeader(key, value string)`: attach an additional header. Caller wins over any default the client would set for that key:
-  - Reserved keys (`Authorization`, `Content-Type`) use Set semantics — repeated calls collapse to the last value.
+  - Reserved keys (`Authorization`, `Content-Type`) use Set semantics — repeated calls collapse to the last value, and an empty value suppresses the header on the wire (parity with `WithContentType("")`).
   - All other keys use Add semantics — repeated calls accumulate, so multiple values arrive on the wire.
-  - `WithHeader("Content-Type", v)` is exactly equivalent to `WithContentType(v)`.
+  - `WithContentType` and `WithHeader("Content-Type", …)` write to the same slot, so interleaving them honors true last-option-wins regardless of order.
 - `WithAuthStaleStatuses(codes ...int)`: replace (not extend) the set of statuses that signal a stale auth token. Default is `{401, 403}`. Pass `(401, 403, 404)` to handle PocketBase's rule-check 404 quirk where an expired token surfaces as 404. Pass no arguments to disable stale-token detection entirely.
 
 When a response status is in the stale-auth set, `Do` clears the cached token and, if `WithRetry(>=1, …)` is configured, re-auths and retries the request (bounded by `maxRetries`). With the default `maxRetries == 0` the stale response is returned to the caller as-is, exactly as before.
+
+If the caller supplies their own `Authorization` via `WithHeader("Authorization", …)` — including an empty value to suppress the bearer — stale-auth handling is skipped: the cached client token is not cleared and `Do` does not retry on a stale-auth status, since the failing request did not use the client's credentials. Other retry classes (network errors, 429) continue to apply.
 
 ```go
 resp, err := authed.Do(ctx, http.MethodPost, "/api/collections/widgets/records", body,
