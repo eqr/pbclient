@@ -150,6 +150,11 @@ func (s *Server) Token(t testing.TB, collection, email string) string {
 }
 
 // ClientWithToken returns a pbclient.AuthenticatedClient backed by the embedded server.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) ClientWithToken(token string) pbclient.AuthenticatedClient {
 	return tokenClientAdapter{
 		baseURL: s.http.URL,
@@ -159,12 +164,22 @@ func (s *Server) ClientWithToken(token string) pbclient.AuthenticatedClient {
 }
 
 // ClientForRecord builds a token client for a collection record.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) ClientForRecord(t testing.TB, collection, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientWithToken(s.Token(t, collection, email))
 }
 
 // SuperuserClient builds a token client for a superuser email.
+//
+// The returned client honors pbclient.WithContentType and pbclient.WithHeader
+// on each Do call. pbclient.WithAuthStaleStatuses is a documented no-op
+// because the adapter has no token-refresh lifecycle (the token is fixed for
+// the life of the client).
 func (s *Server) SuperuserClient(t testing.TB, email string) pbclient.AuthenticatedClient {
 	t.Helper()
 	return s.ClientForRecord(t, core.CollectionNameSuperusers, email)
@@ -176,7 +191,7 @@ type tokenClientAdapter struct {
 	hc      *http.Client
 }
 
-func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io.Reader, opts ...pbclient.DoOption) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/"+strings.TrimLeft(path, "/"), body)
 	if err != nil {
 		return nil, err
@@ -184,24 +199,41 @@ func (c tokenClientAdapter) Do(ctx context.Context, method, path string, body io
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
+	pbclient.PrepareRequest(req, body != nil, opts...)
 	return c.hc.Do(req)
 }
 
 func pocketBaseDataDir(t testing.TB) string {
+	return pocketBaseDataDirWith(t, build.Default.GOPATH)
+}
+
+func pocketBaseDataDirWith(t testing.TB, gopath string) string {
 	version := pocketBaseVersion()
-	candidates := []string{
-		filepath.Join("vendor", "github.com", "pocketbase", "pocketbase", "tests", "data"),
-		filepath.Join(build.Default.GOPATH, "pkg", "mod", "github.com", "pocketbase", "pocketbase@"+version, "tests", "data"),
-	}
-	for _, dir := range candidates {
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir
+	relVendor := filepath.Join("vendor", "github.com", "pocketbase", "pocketbase", "tests", "data")
+
+	var checked []string
+	if cwd, err := os.Getwd(); err == nil {
+		for dir := cwd; ; {
+			candidate := filepath.Join(dir, relVendor)
+			checked = append(checked, candidate)
+			if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+				return candidate
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
 		}
 	}
-	t.Skipf("PocketBase test data not found (looked in %v)", candidates)
+
+	modCandidate := filepath.Join(gopath, "pkg", "mod", "github.com", "pocketbase", "pocketbase@"+version, "tests", "data")
+	checked = append(checked, modCandidate)
+	if info, err := os.Stat(modCandidate); err == nil && info.IsDir() {
+		return modCandidate
+	}
+
+	t.Skipf("PocketBase test data not found (looked in %v)", checked)
 	return ""
 }
 

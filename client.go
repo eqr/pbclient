@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -28,8 +29,12 @@ type Client interface {
 }
 
 // AuthenticatedClient provides authenticated HTTP access to PocketBase.
+//
+// Custom implementations should call PrepareRequest after setting
+// Authorization on the request to apply DoOption semantics consistently
+// with the canonical implementation.
 type AuthenticatedClient interface {
-	Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error)
+	Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error)
 }
 
 // ClientOption configures optional Client settings.
@@ -72,6 +77,104 @@ func WithRetry(maxRetries int, backoff time.Duration) ClientOption {
 			c.backoff = backoff
 		}
 	}
+}
+
+// DoOption configures a single Do invocation.
+type DoOption func(*doConfig)
+
+// doConfig is the per-request configuration assembled from DoOptions.
+type doConfig struct {
+	extraHeaders      http.Header
+	authStaleStatuses []int
+}
+
+func defaultDoConfig(hasBody bool) doConfig {
+	cfg := doConfig{
+		extraHeaders:      http.Header{},
+		authStaleStatuses: []int{http.StatusUnauthorized, http.StatusForbidden},
+	}
+	if hasBody {
+		cfg.extraHeaders.Set("Content-Type", "application/json")
+	}
+	return cfg
+}
+
+// isReservedHeader reports whether k is a header whose semantics are
+// single-value per HTTP spec; such headers use Set semantics in WithHeader
+// and support the empty-value suppression sentinel in applyDoConfig.
+func isReservedHeader(canonical string) bool {
+	switch canonical {
+	case "Authorization", "Content-Type":
+		return true
+	}
+	return false
+}
+
+// WithContentType sets the Content-Type header sent with the request. An
+// empty string suppresses Content-Type entirely (no header on the wire).
+// Equivalent to WithHeader("Content-Type", ct); both forms write to the
+// same slot, so last call wins regardless of which form was used.
+func WithContentType(ct string) DoOption {
+	return func(c *doConfig) { c.extraHeaders.Set("Content-Type", ct) }
+}
+
+// WithHeader adds a header to the request. For reserved keys
+// (Authorization, Content-Type) repeated calls collapse to the last value
+// (Set semantics) and an empty value suppresses the header entirely. For
+// other keys values accumulate (Add semantics). A WithHeader value for any
+// key replaces whatever defaults the client had set for that key.
+func WithHeader(k, v string) DoOption {
+	return func(c *doConfig) {
+		if isReservedHeader(http.CanonicalHeaderKey(k)) {
+			c.extraHeaders.Set(k, v)
+		} else {
+			c.extraHeaders.Add(k, v)
+		}
+	}
+}
+
+// WithAuthStaleStatuses replaces the set of HTTP statuses treated as a
+// signal that the auth token is stale. Default is {401, 403}. Pass
+// (401, 403, 404) to handle the PocketBase rule-check 404 quirk; pass no
+// arguments to disable stale-token detection entirely.
+func WithAuthStaleStatuses(codes ...int) DoOption {
+	return func(c *doConfig) {
+		c.authStaleStatuses = append(c.authStaleStatuses[:0:0], codes...)
+	}
+}
+
+// applyDoConfig merges cfg.extraHeaders into req.Header. Any key present
+// in extraHeaders replaces whatever is on req.Header for that key. For
+// reserved keys (Authorization, Content-Type), a single empty value is
+// treated as a suppression sentinel: the header is removed and not
+// re-added. Caller is responsible for setting Authorization (if any)
+// BEFORE invoking applyDoConfig so an extraHeaders entry for
+// "Authorization" can override or suppress it.
+func applyDoConfig(req *http.Request, cfg *doConfig) {
+	for k, vs := range cfg.extraHeaders {
+		canonical := http.CanonicalHeaderKey(k)
+		req.Header.Del(canonical)
+		if isReservedHeader(canonical) && len(vs) == 1 && vs[0] == "" {
+			continue
+		}
+		for _, v := range vs {
+			req.Header.Add(canonical, v)
+		}
+	}
+}
+
+// PrepareRequest applies DoOptions to req. It is the single entry point
+// used by external AuthenticatedClient implementations (such as the
+// testpb adapters) so that custom Do impls produce the same on-the-wire
+// shape as the canonical authenticatedClient.Do.
+func PrepareRequest(req *http.Request, hasBody bool, opts ...DoOption) {
+	cfg := defaultDoConfig(hasBody)
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
+	}
+	applyDoConfig(req, &cfg)
 }
 
 // client is the implementation of Client.
@@ -198,7 +301,22 @@ type authenticatedClient struct {
 }
 
 // Do executes an authenticated HTTP request with retries.
-func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+//
+// opts tailor a single request: WithContentType overrides the default
+// Content-Type, WithHeader attaches additional headers (caller wins over
+// client defaults), and WithAuthStaleStatuses replaces the set of HTTP
+// statuses treated as stale-auth signals (default {401, 403}). On a
+// stale-auth response Do clears the cached token; if WithRetry has set
+// maxRetries >= 1, Do then re-auths and retries the request, otherwise
+// the stale response is returned to the caller as-is.
+//
+// If the caller supplies their own Authorization via
+// WithHeader("Authorization", ...) — including an empty value to suppress
+// the bearer — stale-auth handling is skipped: the cached client token is
+// not cleared and Do does not retry on a stale-auth status, since the
+// failing request did not use the client's credentials. Other retry
+// classes (network errors, 429) continue to apply.
+func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body io.Reader, opts ...DoOption) (*http.Response, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -210,6 +328,13 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 			return nil, fmt.Errorf("read request body: %w", err)
 		}
 		bodyBytes = data
+	}
+
+	cfg := defaultDoConfig(bodyBytes != nil)
+	for _, o := range opts {
+		if o != nil {
+			o(&cfg)
+		}
 	}
 
 	url := ac.client.baseURL + "/" + strings.TrimLeft(path, "/")
@@ -234,9 +359,7 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
 		}
-		if bodyBytes != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
+		applyDoConfig(req, &cfg)
 
 		resp, err := ac.client.httpClient.Do(req)
 		if err != nil {
@@ -249,8 +372,23 @@ func (ac *authenticatedClient) Do(ctx context.Context, method, path string, body
 			continue
 		}
 
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			ac.clearToken()
+		if slices.Contains(cfg.authStaleStatuses, resp.StatusCode) {
+			// Skip stale-auth handling if caller supplied their own
+			// Authorization header (any value, including empty for
+			// suppression). The cached client token wasn't used for this
+			// request, so clearing it and reauthing would couple shared
+			// client state to credentials the client doesn't own.
+			if _, callerAuth := cfg.extraHeaders["Authorization"]; !callerAuth {
+				ac.clearToken()
+				if attempt < attempts {
+					resp.Body.Close()
+					if waitErr := ac.wait(ctx, attempt); waitErr != nil {
+						return nil, waitErr
+					}
+					continue
+				}
+			}
+			return resp, nil
 		}
 
 		if resp.StatusCode == http.StatusTooManyRequests && attempt < attempts {

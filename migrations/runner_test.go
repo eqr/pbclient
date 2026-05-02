@@ -451,7 +451,7 @@ type httpClientAdapter struct {
 	hc      *http.Client
 }
 
-func (a httpClientAdapter) Do(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (a httpClientAdapter) Do(ctx context.Context, method, path string, body io.Reader, _ ...pbclient.DoOption) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, a.baseURL+path, body)
 	if err != nil {
 		return nil, err
